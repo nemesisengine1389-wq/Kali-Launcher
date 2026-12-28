@@ -30,7 +30,7 @@ class ProotRunner(private val context: Context) {
         get() = File(context.applicationInfo.nativeLibraryDir, "libproot.so")
 
     fun isRootfsInstalled(): Boolean {
-        return File(rootfsDir, "bin/bash").exists() || File(rootfsDir, "bin/sh").exists()
+        return File(rootfsDir, "bin/bash").exists() || File(rootfsDir, "bin/sh").exists() || File(rootfsDir, "bin/busybox").exists() || File(rootfsDir, "etc/os-release").exists()
     }
 
     fun isProotBinaryPresent(): Boolean {
