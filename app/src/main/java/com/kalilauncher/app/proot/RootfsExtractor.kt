@@ -65,6 +65,18 @@ object RootfsExtractor {
                                 outFile.mkdirs()
                                 applyModeSafe(outFile, entry.mode)
                             }
+                            entry.isLink -> {
+                                outFile.parentFile?.mkdirs()
+                                if (outFile.exists()) outFile.delete()
+                                val linkTarget = File(targetDir, entry.linkName.removePrefix("./").removePrefix("/"))
+                                if (linkTarget.exists()) {
+                                    try {
+                                        Os.link(linkTarget.absolutePath, outFile.absolutePath)
+                                    } catch (_: Throwable) {
+                                        linkTarget.copyTo(outFile, overwrite = true)
+                                    }
+                                }
+                            }
                             entry.isSymbolicLink -> {
                                 outFile.parentFile?.mkdirs()
                                 if (outFile.exists()) outFile.delete()

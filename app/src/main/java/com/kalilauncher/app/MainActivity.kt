@@ -1,9 +1,13 @@
 package com.kalilauncher.app
 
+import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -23,6 +27,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.kalilauncher.app.proot.ProotRunner
 import com.kalilauncher.app.proot.RootfsExtractor
 import com.kalilauncher.app.shizuku.ShizukuHelper
@@ -34,7 +39,6 @@ import rikka.shizuku.Shizuku
 class MainActivity : ComponentActivity() {
 
     private lateinit var prootRunner: ProotRunner
-
     private val shizukuStatusState = mutableStateOf(ShizukuStatus.NOT_RUNNING)
 
     private val permissionResultListener =
@@ -101,6 +105,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun KaliLauncherScreen(
     prootRunner: ProotRunner,
@@ -114,15 +119,19 @@ fun KaliLauncherScreen(
     val isRunning by prootRunner.isRunning.collectAsState()
     val logs by prootRunner.logs.collectAsState()
 
-    var statusBanner by remember { mutableStateOf("Ready. Select Kali rootfs (.tar.xz / .tar.gz) to start.") }
+    var selectedTab by remember { mutableStateOf(0) }
+    var statusBanner by remember { mutableStateOf("Ready. Select rootfs (.tar.xz / .tar.gz) to start.") }
     var isExtracting by remember { mutableStateOf(false) }
     var rootfsInstalled by remember { mutableStateOf(prootRunner.isRootfsInstalled()) }
     var bindSdcard by remember { mutableStateOf(true) }
     var commandInput by remember { mutableStateOf("") }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    val noVncUrl = "http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale"
 
     val listState = rememberLazyListState()
     LaunchedEffect(logs.size) {
-        if (logs.isNotEmpty()) {
+        if (logs.isNotEmpty() && selectedTab == 0) {
             listState.animateScrollToItem(logs.lastIndex)
         }
     }
@@ -172,35 +181,37 @@ fun KaliLauncherScreen(
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 val label = when (shizukuStatus) {
                     ShizukuStatus.READY -> "Shizuku: Connected"
                     ShizukuStatus.PERMISSION_REQUIRED -> "Shizuku: Permission needed"
-                    ShizukuStatus.NOT_RUNNING -> "Shizuku: Not running (Optional)"
+                    ShizukuStatus.NOT_RUNNING -> "Shizuku: Not running"
                 }
-                Text(label, fontWeight = FontWeight.SemiBold)
+                Text(label, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    when (shizukuStatus) {
-                        ShizukuStatus.READY -> {
-                            Button(onClick = {
-                                scope.launch {
-                                    val res = ShizukuHelper.disablePhantomProcessKiller()
-                                    statusBanner = res.getOrElse { "Shizuku error: ${it.message}" }
-                                }
-                            }) {
-                                Text("Disable Phantom Killer")
+                when (shizukuStatus) {
+                    ShizukuStatus.READY -> {
+                        Button(onClick = {
+                            scope.launch {
+                                val res = ShizukuHelper.disablePhantomProcessKiller()
+                                statusBanner = res.getOrElse { "Shizuku error: ${it.message}" }
                             }
+                        }) { Text("Disable Killer", fontSize = 12.sp) }
+                    }
+                    ShizukuStatus.PERMISSION_REQUIRED -> {
+                        Button(onClick = { ShizukuHelper.requestPermission() }) {
+                            Text("Grant Shizuku", fontSize = 12.sp)
                         }
-                        ShizukuStatus.PERMISSION_REQUIRED -> {
-                            Button(onClick = { ShizukuHelper.requestPermission() }) {
-                                Text("Grant Shizuku")
-                            }
-                        }
-                        ShizukuStatus.NOT_RUNNING -> {
-                            OutlinedButton(onClick = onRefreshShizuku) {
-                                Text("Recheck Shizuku")
-                            }
+                    }
+                    ShizukuStatus.NOT_RUNNING -> {
+                        OutlinedButton(onClick = onRefreshShizuku) {
+                            Text("Recheck", fontSize = 12.sp)
                         }
                     }
                 }
@@ -213,14 +224,15 @@ fun KaliLauncherScreen(
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = if (rootfsInstalled) "Rootfs: Installed" else "Rootfs: Not installed",
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
                 )
                 Text(
                     text = statusBanner,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
@@ -229,7 +241,7 @@ fun KaliLauncherScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Checkbox(checked = bindSdcard, onCheckedChange = { bindSdcard = it })
-                    Text("Mount /sdcard to /mnt/sdcard", fontSize = 13.sp)
+                    Text("Mount /sdcard to /mnt/sdcard", fontSize = 12.sp)
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -237,7 +249,7 @@ fun KaliLauncherScreen(
                         enabled = !isExtracting && !isRunning,
                         onClick = { filePicker.launch(arrayOf("*/*")) }
                     ) {
-                        Text(if (isExtracting) "Extracting..." else "Import rootfs")
+                        Text(if (isExtracting) "Extracting..." else "Import rootfs", fontSize = 12.sp)
                     }
 
                     Button(
@@ -252,54 +264,151 @@ fun KaliLauncherScreen(
                             }
                         }
                     ) {
-                        Text(if (isRunning) "Stop Kali" else "Start Kali")
+                        Text(if (isRunning) "Stop" else "Start", fontSize = 12.sp)
                     }
                 }
             }
         }
 
-        // Terminal Output
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .background(Color(0xFF070A0F), RoundedCornerShape(10.dp))
-                .padding(10.dp)
-        ) {
-            LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                items(logs) { line ->
-                    Text(
-                        text = line,
-                        color = Color(0xFF7EE787),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp
-                    )
-                }
-            }
+        // Tabs: Terminal vs Desktop (GUI)
+        TabRow(selectedTabIndex = selectedTab) {
+            Tab(
+                selected = selectedTab == 0,
+                onClick = { selectedTab = 0 },
+                text = { Text("Terminal") }
+            )
+            Tab(
+                selected = selectedTab == 1,
+                onClick = { selectedTab = 1 },
+                text = { Text("Desktop (GUI)") }
+            )
         }
 
-        // Command Input
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedTextField(
-                value = commandInput,
-                onValueChange = { commandInput = it },
-                placeholder = { Text("Enter command (e.g. uname -a)") },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            Button(
-                enabled = isRunning && commandInput.isNotBlank(),
-                onClick = {
-                    val cmd = commandInput
-                    commandInput = ""
-                    scope.launch { prootRunner.sendCommand(cmd) }
-                }
+        if (selectedTab == 0) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(Color(0xFF070A0F), RoundedCornerShape(10.dp))
+                    .padding(10.dp)
             ) {
-                Text("Run")
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                    items(logs) { line ->
+                        Text(
+                            text = line,
+                            color = Color(0xFF7EE787),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = commandInput,
+                    onValueChange = { commandInput = it },
+                    placeholder = { Text("Enter command (e.g. uname -a)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    enabled = isRunning && commandInput.isNotBlank(),
+                    onClick = {
+                        val cmd = commandInput
+                        commandInput = ""
+                        scope.launch { prootRunner.sendCommand(cmd) }
+                    }
+                ) {
+                    Text("Run")
+                }
+            }
+        } else {
+            // Desktop (noVNC WebView + quick controls)
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        enabled = isRunning,
+                        onClick = {
+                            scope.launch {
+                                prootRunner.sendCommand(
+                                    "if command -v apt >/dev/null 2>&1; then " +
+                                        "apt update && apt install -y xfce4 xfce4-terminal tigervnc-standalone-server novnc websockify; " +
+                                        "elif command -v apk >/dev/null 2>&1; then " +
+                                        "apk update && apk add xfce4 xfce4-terminal tigervnc py3-websockify novnc; fi"
+                                )
+                                selectedTab = 0
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Install XFCE", fontSize = 11.sp) }
+
+                    Button(
+                        enabled = isRunning,
+                        onClick = {
+                            scope.launch {
+                                prootRunner.sendCommand(
+                                    "export DISPLAY=:1; " +
+                                        "vncserver -kill :1 2>/dev/null || true; " +
+                                        "vncserver :1 -geometry 1280x720 -SecurityTypes None --I-KNOW-THIS-IS-INSECURE & " +
+                                        "sleep 2; " +
+                                        "websockify --web=/usr/share/novnc 6080 127.0.0.1:5901 &"
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Start GUI", fontSize = 11.sp) }
+
+                    OutlinedButton(
+                        onClick = { webViewRef?.loadUrl(noVncUrl) }
+                    ) { Text("Reload", fontSize = 11.sp) }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .background(Color(0xFF070A0F), RoundedCornerShape(10.dp))
+                ) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.useWideViewPort = true
+                                settings.loadWithOverviewMode = true
+                                webViewClient = WebViewClient()
+                                loadUrl(noVncUrl)
+                                webViewRef = this
+                            }
+                        }
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("vnc://127.0.0.1:5901"))
+                            context.startActivity(intent)
+                        }.onFailure {
+                            statusBanner = "Install AVNC or RealVNC Viewer for external VNC."
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Open in External VNC App (127.0.0.1:5901)", fontSize = 12.sp)
+                }
             }
         }
     }
