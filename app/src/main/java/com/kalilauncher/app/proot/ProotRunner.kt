@@ -29,8 +29,22 @@ class ProotRunner(private val context: Context) {
     val prootBinary: File
         get() = File(context.applicationInfo.nativeLibraryDir, "libproot.so")
 
+    fun resolveRootfsDir(): File {
+        if (hasLinuxLayout(rootfsDir)) return rootfsDir
+        val sub = rootfsDir.listFiles()?.firstOrNull { it.isDirectory && hasLinuxLayout(it) }
+        return sub ?: rootfsDir
+    }
+
+    private fun hasLinuxLayout(dir: File): Boolean {
+        return File(dir, "bin/bash").exists() ||
+            File(dir, "bin/sh").exists() ||
+            File(dir, "bin/busybox").exists() ||
+            File(dir, "etc/os-release").exists() ||
+            File(dir, "usr/bin/bash").exists()
+    }
+
     fun isRootfsInstalled(): Boolean {
-        return File(rootfsDir, "bin/bash").exists() || File(rootfsDir, "bin/sh").exists() || File(rootfsDir, "bin/busybox").exists() || File(rootfsDir, "etc/os-release").exists()
+        return hasLinuxLayout(resolveRootfsDir())
     }
 
     fun isProotBinaryPresent(): Boolean {
@@ -53,13 +67,14 @@ class ProotRunner(private val context: Context) {
         }
 
         val tmpDir = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
-        val shellPath = if (File(rootfsDir, "bin/bash").exists()) "/bin/bash" else "/bin/sh"
+        val activeRootfs = resolveRootfsDir()
+        val shellPath = if (File(activeRootfs, "bin/bash").exists() || File(activeRootfs, "usr/bin/bash").exists()) "/bin/bash" else "/bin/sh"
 
         val command = mutableListOf(
             prootBinary.absolutePath,
             "--link2symlink",
             "-0",
-            "-r", rootfsDir.absolutePath,
+            "-r", activeRootfs.absolutePath,
             "-b", "/dev",
             "-b", "/proc",
             "-b", "/sys",
