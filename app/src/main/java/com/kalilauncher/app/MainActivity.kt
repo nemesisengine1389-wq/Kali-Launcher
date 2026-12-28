@@ -13,11 +13,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -73,7 +79,7 @@ class MainActivity : ComponentActivity() {
             KaliLauncherTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
+                    color = Color(0xFF000000)
                 ) {
                     KaliLauncherScreen(
                         prootRunner = prootRunner,
@@ -120,11 +126,13 @@ fun KaliLauncherScreen(
     val logs by prootRunner.logs.collectAsState()
 
     var selectedTab by remember { mutableStateOf(0) }
-    var statusBanner by remember { mutableStateOf("Ready. Select rootfs (.tar.xz / .tar.gz) to start.") }
+    var statusBanner by remember { mutableStateOf("Ready") }
     var isExtracting by remember { mutableStateOf(false) }
     var rootfsInstalled by remember { mutableStateOf(prootRunner.isRootfsInstalled()) }
     var bindSdcard by remember { mutableStateOf(true) }
     var commandInput by remember { mutableStateOf("") }
+    val history = remember { mutableStateListOf<String>() }
+    var historyIndex by remember { mutableStateOf(-1) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     val noVncUrl = "http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale"
@@ -133,6 +141,16 @@ fun KaliLauncherScreen(
     LaunchedEffect(logs.size) {
         if (logs.isNotEmpty() && selectedTab == 0) {
             listState.animateScrollToItem(logs.lastIndex)
+        }
+    }
+
+    val runCurrentCommand: () -> Unit = {
+        val cmd = commandInput.trim()
+        if (isRunning && cmd.isNotEmpty()) {
+            history.add(cmd)
+            historyIndex = history.size
+            commandInput = ""
+            scope.launch { prootRunner.sendCommand(cmd) }
         }
     }
 
@@ -150,14 +168,14 @@ fun KaliLauncherScreen(
                     fileName = fileName,
                     targetDir = prootRunner.rootfsDir
                 ) { count, entry ->
-                    statusBanner = "Extracted $count files ($entry)"
+                    statusBanner = "Extracted $count ($entry)"
                 }
                 isExtracting = false
                 result.onSuccess { total ->
                     rootfsInstalled = prootRunner.isRootfsInstalled()
-                    statusBanner = "Done! Extracted $total entries."
+                    statusBanner = "Extracted $total entries."
                 }.onFailure { err ->
-                    statusBanner = "Extraction failed: ${err.message}"
+                    statusBanner = "Error: ${err.message}"
                 }
             }
         }
@@ -166,169 +184,219 @@ fun KaliLauncherScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .background(Color(0xFF000000))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text(
-            text = "KaliLauncher (PRoot + Shizuku)",
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onBackground
-        )
-
-        // Shizuku Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
+        // Compact Termux-style top toolbar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                val label = when (shizukuStatus) {
-                    ShizukuStatus.READY -> "Shizuku: Connected"
-                    ShizukuStatus.PERMISSION_REQUIRED -> "Shizuku: Permission needed"
-                    ShizukuStatus.NOT_RUNNING -> "Shizuku: Not running"
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "KaliLauncher",
+                    color = Color(0xFF367BF0),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+                val shizukuTag = when (shizukuStatus) {
+                    ShizukuStatus.READY -> "Shizuku:ON"
+                    ShizukuStatus.PERMISSION_REQUIRED -> "Shizuku:PERM"
+                    ShizukuStatus.NOT_RUNNING -> "Shizuku:OFF"
                 }
-                Text(label, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text(
+                    text = "$shizukuTag | ${if (rootfsInstalled) "Rootfs:OK" else "No Rootfs"} | $statusBanner",
+                    color = Color(0xFF8B949E),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    maxLines = 1
+                )
+            }
 
-                when (shizukuStatus) {
-                    ShizukuStatus.READY -> {
-                        Button(onClick = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (shizukuStatus == ShizukuStatus.PERMISSION_REQUIRED) {
+                    TextButton(
+                        onClick = { ShizukuHelper.requestPermission() },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) { Text("SHIZUKU", fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
+                } else if (shizukuStatus == ShizukuStatus.READY) {
+                    TextButton(
+                        onClick = {
                             scope.launch {
                                 val res = ShizukuHelper.disablePhantomProcessKiller()
-                                statusBanner = res.getOrElse { "Shizuku error: ${it.message}" }
+                                statusBanner = res.fold({ "Killer OFF" }, { it.message ?: "Err" })
                             }
-                        }) { Text("Disable Killer", fontSize = 12.sp) }
-                    }
-                    ShizukuStatus.PERMISSION_REQUIRED -> {
-                        Button(onClick = { ShizukuHelper.requestPermission() }) {
-                            Text("Grant Shizuku", fontSize = 12.sp)
-                        }
-                    }
-                    ShizukuStatus.NOT_RUNNING -> {
-                        OutlinedButton(onClick = onRefreshShizuku) {
-                            Text("Recheck", fontSize = 12.sp)
-                        }
-                    }
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) { Text("NO-KILL", fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
+                } else {
+                    TextButton(
+                        onClick = onRefreshShizuku,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) { Text("CHK", fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
                 }
-            }
-        }
 
-        // Rootfs & Launch Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = if (rootfsInstalled) "Rootfs: Installed" else "Rootfs: Not installed",
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp
-                )
-                Text(
-                    text = statusBanner,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                TextButton(
+                    enabled = !isExtracting && !isRunning,
+                    onClick = { filePicker.launch(arrayOf("*/*")) },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) { Text(if (isExtracting) "..." else "IMPORT", fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Button(
+                    enabled = !isExtracting,
+                    onClick = {
+                        if (isRunning) prootRunner.stopSession()
+                        else scope.launch { prootRunner.startSession(bindSdcard = bindSdcard) }
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier.height(30.dp)
                 ) {
-                    Checkbox(checked = bindSdcard, onCheckedChange = { bindSdcard = it })
-                    Text("Mount /sdcard to /mnt/sdcard", fontSize = 12.sp)
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        enabled = !isExtracting && !isRunning,
-                        onClick = { filePicker.launch(arrayOf("*/*")) }
-                    ) {
-                        Text(if (isExtracting) "Extracting..." else "Import rootfs", fontSize = 12.sp)
-                    }
-
-                    Button(
-                        enabled = !isExtracting,
-                        onClick = {
-                            if (isRunning) {
-                                prootRunner.stopSession()
-                            } else {
-                                scope.launch {
-                                    prootRunner.startSession(bindSdcard = bindSdcard)
-                                }
-                            }
-                        }
-                    ) {
-                        Text(if (isRunning) "Stop" else "Start", fontSize = 12.sp)
-                    }
+                    Text(if (isRunning) "STOP" else "START", fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                 }
             }
         }
 
-        // Tabs: Terminal vs Desktop (GUI)
-        TabRow(selectedTabIndex = selectedTab) {
+        // Compact Tabs
+        TabRow(
+            selectedTabIndex = selectedTab,
+            containerColor = Color(0xFF0D1117),
+            modifier = Modifier.height(36.dp)
+        ) {
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
-                text = { Text("Terminal") }
+                text = { Text("TERMINAL", fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
             )
             Tab(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
-                text = { Text("Desktop (GUI)") }
+                text = { Text("DESKTOP (GUI)", fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
             )
         }
 
         if (selectedTab == 0) {
+            // Full Termux-like black terminal canvas
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(Color(0xFF070A0F), RoundedCornerShape(10.dp))
-                    .padding(10.dp)
+                    .background(Color(0xFF000000))
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
             ) {
                 LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                     items(logs) { line ->
+                        val lineColor = when {
+                            line.startsWith("$ ") -> Color(0xFF00E676)
+                            line.startsWith("[+]") -> Color(0xFF58A6FF)
+                            line.startsWith("[!]") -> Color(0xFFF85149)
+                            line.startsWith("[*]") -> Color(0xFFD29922)
+                            else -> Color(0xFFE6EDF3)
+                        }
                         Text(
                             text = line,
-                            color = Color(0xFF7EE787),
+                            color = lineColor,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
                         )
                     }
                 }
             }
 
+            // Termux-style Extra Keys Bar
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF161B22), RoundedCornerShape(6.dp))
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 4.dp, vertical = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                val keys = listOf(
+                    "CTRL+C" to { scope.launch { prootRunner.sendInterrupt() } },
+                    "TAB" to { commandInput += "\t" },
+                    "↑" to {
+                        if (history.isNotEmpty()) {
+                            historyIndex = (historyIndex - 1).coerceAtLeast(0)
+                            commandInput = history[historyIndex]
+                        }
+                    },
+                    "↓" to {
+                        if (history.isNotEmpty()) {
+                            historyIndex = (historyIndex + 1).coerceAtMost(history.size)
+                            commandInput = if (historyIndex < history.size) history[historyIndex] else ""
+                        }
+                    },
+                    "/" to { commandInput += "/" },
+                    "-" to { commandInput += "-" },
+                    "|" to { commandInput += "|" },
+                    "~" to { commandInput += "~" },
+                    "&&" to { commandInput += " && " },
+                    "CLEAR" to { prootRunner.clearLogs() }
+                )
+                keys.forEach { (label, action) ->
+                    Box(
+                        modifier = Modifier
+                            .background(Color(0xFF21262D), RoundedCornerShape(4.dp))
+                            .clickable { action() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            color = Color(0xFFE6EDF3),
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+
+            // Prompt input row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0D1117), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "root@kali:~# ",
+                    color = Color(0xFF00E676),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
                 OutlinedTextField(
                     value = commandInput,
                     onValueChange = { commandInput = it },
-                    placeholder = { Text("Enter command (e.g. uname -a)") },
                     singleLine = true,
+                    textStyle = LocalTextStyle.current.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = Color.White
+                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { runCurrentCommand() }),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent,
+                        cursorColor = Color(0xFF00E676)
+                    ),
                     modifier = Modifier.weight(1f)
                 )
-                Button(
+                TextButton(
                     enabled = isRunning && commandInput.isNotBlank(),
-                    onClick = {
-                        val cmd = commandInput
-                        commandInput = ""
-                        scope.launch { prootRunner.sendCommand(cmd) }
-                    }
+                    onClick = { runCurrentCommand() }
                 ) {
-                    Text("Run")
+                    Text("↵", color = Color(0xFF00E676), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
             }
         } else {
-            // Desktop (noVNC WebView + quick controls)
+            // Desktop (noVNC WebView)
             Column(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -369,16 +437,16 @@ fun KaliLauncherScreen(
                         modifier = Modifier.weight(1f)
                     ) { Text("Start GUI", fontSize = 11.sp) }
 
-                    OutlinedButton(
-                        onClick = { webViewRef?.loadUrl(noVncUrl) }
-                    ) { Text("Reload", fontSize = 11.sp) }
+                    OutlinedButton(onClick = { webViewRef?.loadUrl(noVncUrl) }) {
+                        Text("Reload", fontSize = 11.sp)
+                    }
                 }
 
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(Color(0xFF070A0F), RoundedCornerShape(10.dp))
+                        .background(Color(0xFF070A0F), RoundedCornerShape(8.dp))
                 ) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
@@ -399,10 +467,9 @@ fun KaliLauncherScreen(
                 OutlinedButton(
                     onClick = {
                         runCatching {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("vnc://127.0.0.1:5901"))
-                            context.startActivity(intent)
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("vnc://127.0.0.1:5901")))
                         }.onFailure {
-                            statusBanner = "Install AVNC or RealVNC Viewer for external VNC."
+                            statusBanner = "Install AVNC for external VNC."
                         }
                     },
                     modifier = Modifier.fillMaxWidth()

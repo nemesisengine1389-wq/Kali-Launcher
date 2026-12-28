@@ -68,6 +68,11 @@ class ProotRunner(private val context: Context) {
 
         val tmpDir = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
         val activeRootfs = resolveRootfsDir()
+        try {
+            val resolv = File(activeRootfs, "etc/resolv.conf")
+            resolv.parentFile?.mkdirs()
+            resolv.writeText("nameserver 8.8.8.8\nnameserver 1.1.1.1\n")
+        } catch (_: Throwable) {}
         val shellPath = if (File(activeRootfs, "bin/bash").exists() || File(activeRootfs, "usr/bin/bash").exists()) "/bin/bash" else "/bin/sh"
 
         val command = mutableListOf(
@@ -136,6 +141,15 @@ class ProotRunner(private val context: Context) {
         } catch (e: Exception) {
             appendLog("[!] Failed to send command: ${e.message}")
         }
+    }
+
+    suspend fun sendInterrupt() = withContext(Dispatchers.IO) {
+        val writer = stdinWriter ?: return@withContext
+        try {
+            writer.write(3) // ASCII Ctrl+C
+            writer.flush()
+            appendLog("^C")
+        } catch (_: Throwable) {}
     }
 
     fun stopSession() {
