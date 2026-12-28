@@ -63,7 +63,7 @@ class ProotRunner(private val context: Context) {
             "-b", "/dev",
             "-b", "/proc",
             "-b", "/sys",
-            "-w", "/root"
+            "-w", "/"
         )
 
         if (bindSdcard) {
@@ -84,6 +84,10 @@ class ProotRunner(private val context: Context) {
             pb.redirectErrorStream(true)
             pb.environment()["PROOT_TMP_DIR"] = tmpDir.absolutePath
             pb.environment()["PROOT_NO_SECCOMP"] = "1"
+            val loader = File(context.applicationInfo.nativeLibraryDir, "libproot-loader.so")
+            if (loader.exists()) {
+                pb.environment()["PROOT_LOADER"] = loader.absolutePath
+            }
 
             val proc = pb.start()
             process = proc
