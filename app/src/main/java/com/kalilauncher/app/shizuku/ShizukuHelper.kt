@@ -82,7 +82,6 @@ object ShizukuHelper {
         val stdout = BufferedReader(InputStreamReader(process.inputStream)).readText()
         val stderr = BufferedReader(InputStreamReader(process.errorStream)).readText()
         process.waitFor()
-        return (stdout + if (stderr.isNotBlank()) "
-$stderr" else "").trim()
+        return (stdout + if (stderr.isNotBlank()) "\n$stderr" else "").trim()
     }
 }

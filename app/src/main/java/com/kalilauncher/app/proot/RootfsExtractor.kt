@@ -117,9 +117,7 @@ object RootfsExtractor {
         try {
             val resolv = File(targetDir, "etc/resolv.conf")
             resolv.parentFile?.mkdirs()
-            resolv.writeText("nameserver 1.1.1.1
-nameserver 8.8.8.8
-")
+            resolv.writeText("nameserver 1.1.1.1\nnameserver 8.8.8.8\n")
         } catch (_: Throwable) {
             // Non-fatal
         }
