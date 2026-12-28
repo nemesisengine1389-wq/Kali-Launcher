@@ -96,6 +96,8 @@ class ProotRunner(private val context: Context) {
             "TERM=xterm-256color",
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "LANG=C.UTF-8",
+            "DEBIAN_FRONTEND=noninteractive",
+            "TERM=dumb",
             shellPath, "-l"
         )
 
@@ -122,7 +124,7 @@ class ProotRunner(private val context: Context) {
                 }
             }
         } catch (e: Exception) {
-            appendLog("[!] Error launching PRoot: ${e.message}")
+            if (e.message?.contains("closed", ignoreCase = true) != true) appendLog("[!] Error launching PRoot: ${e.message}")
         } finally {
             _isRunning.value = false
             process = null
@@ -154,18 +156,25 @@ class ProotRunner(private val context: Context) {
 
     fun stopSession() {
         try {
-            process?.destroy()
-        } catch (_: Throwable) {
-        } finally {
-            _isRunning.value = false
-        }
+            stdinWriter?.close()
+        } catch (_: Throwable) {}
+        try {
+            process?.destroyForcibly()
+        } catch (_: Throwable) {}
+        process = null
+        stdinWriter = null
+        _isRunning.value = false
     }
 
     fun clearLogs() {
         _logs.value = emptyList()
     }
 
-    private fun appendLog(line: String) {
+    private val ansiRegex = Regex("\u001B\\[[;?0-9]*[ -/]*[@-~]|\\r")
+
+    private fun appendLog(rawLine: String) {
+        val line = ansiRegex.replace(rawLine, "").trimEnd()
+        if (line.isBlank()) return
         val current = _logs.value
         val updated = if (current.size > 400) current.takeLast(350) + line else current + line
         _logs.value = updated
